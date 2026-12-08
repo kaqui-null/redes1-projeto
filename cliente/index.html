@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portal de Agendamento Clínico</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <h1>🏥 Agendamento Clínico - Portal do Paciente</h1>
+    </header>
+
+    <!-- Abas -->
+    <div class="tabs">
+        <button class="tab-btn active" onclick="mudarAba('aba-agendar', this)">📅 Novo Agendamento</button>
+        <button class="tab-btn" onclick="mudarAba('aba-agendados', this)">📋 Consultas Agendadas</button>
+    </div>
+
+    <!-- ABA 1: NOVO AGENDAMENTO -->
+    <div id="aba-agendar" class="tab-content active">
+        
+        <!-- Passo 1 -->
+        <div class="step-card">
+            <div class="step-header">
+                <div class="step-badge">1</div>
+                <div class="step-title">Dados do Paciente</div>
+            </div>
+            <div class="grid-2">
+                <div class="form-group">
+                    <label for="inputNome">Nome Completo</label>
+                    <input type="text" id="inputNome" placeholder="Ex: João Pedro Silva">
+                </div>
+                <div class="form-group">
+                    <label for="inputNascimento">Data de Nascimento</label>
+                    <div class="date-picker">
+                        <input type="text" id="inputNascimentoDisplay" placeholder="dd/mm/yyyy" readonly onclick="abrirSeletorData('inputNascimento')">
+                        <input type="date" id="inputNascimento" lang="pt-BR" onchange="sincronizarData('inputNascimento', 'inputNascimentoDisplay')">
+                        <button type="button" class="date-picker-btn" aria-label="Abrir calendário" onclick="abrirSeletorData('inputNascimento')">📅</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Passo 2 -->
+        <div class="step-card">
+            <div class="step-header">
+                <div class="step-badge">2</div>
+                <div class="step-title">Especialidade e Médico</div>
+            </div>
+            <div class="grid-2">
+                <div class="form-group">
+                    <label for="selectEspecialidade">Especialidade</label>
+                    <select id="selectEspecialidade" onchange="carregarMedicos()"></select>
+                </div>
+                <div class="form-group">
+                    <label for="selectMedico">Médico</label>
+                    <select id="selectMedico" onchange="buscarHorarios()"></select>
+                </div>
+            </div>
+        </div>
+
+        <!-- Passo 3 -->
+        <div class="step-card">
+            <div class="step-header">
+                <div class="step-badge">3</div>
+                <div class="step-title">Dia e Horário da Consulta</div>
+            </div>
+            <div class="form-group" style="max-width: 240px; margin-bottom: 14px;">
+                <label for="inputData">Escolha o Dia</label>
+                <div class="date-picker">
+                    <input type="text" id="inputDataDisplay" placeholder="dd/mm/yyyy" readonly onclick="abrirSeletorData('inputData')">
+                    <input type="date" id="inputData" lang="pt-BR" onchange="sincronizarData('inputData', 'inputDataDisplay'); buscarHorarios()">
+                    <button type="button" class="date-picker-btn" aria-label="Abrir calendário" onclick="abrirSeletorData('inputData')">📅</button>
+                </div>
+            </div>
+            
+            <label>Horários Disponíveis:</label>
+            <div class="slots-grid" id="gridHorarios"></div>
+
+            <button class="btn-submit" onclick="confirmarAgendamento()">Confirmar Agendamento</button>
+        </div>
+    </div>
+
+    <!-- ABA 2: CONSULTAS AGENDADAS -->
+    <div id="aba-agendados" class="tab-content">
+        <div class="step-card">
+            <div class="step-header" style="justify-content: space-between;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <div class="step-badge">📋</div>
+                    <div class="step-title">Agenda Confirmada</div>
+                </div>
+                <button class="modal-btn" style="background: var(--primary); color: white; padding: 6px 14px;" onclick="carregarAgendados()">Atualizar Lista</button>
+            </div>
+            
+            <div style="overflow-x: auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Paciente</th>
+                            <th>Nascimento</th>
+                            <th>Especialidade / Médico</th>
+                            <th>Data e Hora</th>
+                            <th>Ações</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabelaAgendados">
+                        <tr><td colspan="5" style="text-align:center; color: var(--text-muted);">Nenhuma consulta agendada.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL 1: EXIBIÇÃO DA SENHA DE 4 DÍGITOS -->
+<div class="modal-overlay" id="modalSenha">
+    <div class="modal-box">
+        <h2 style="color: var(--success);" id="tituloModalSenha">✅ Consulta Confirmada!</h2>
+        <p style="color: var(--text-muted); margin-top: 8px; font-size: 0.95rem;">
+            Anote sua <strong>senha de 4 dígitos</strong> abaixo. Ela será obrigatória caso precise remarcar ou cancelar sua consulta:
+        </p>
+        <div class="pin-display" id="textoSenhaGerada">0000</div>
+        <button class="modal-btn" style="background: var(--primary); color: white; width: 100%;" onclick="fecharModal('modalSenha')">Entendi, já anotei</button>
+    </div>
+</div>
+
+<!-- MODAL 2: REMARCAR CONSULTA -->
+<div class="modal-overlay" id="modalRemarcar">
+    <div class="modal-box" style="text-align: left;">
+        <h3 style="margin-bottom: 12px;">🔄 Remarcar Consulta</h3>
+        <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px;" id="infoRemarcar"></p>
+        
+        <div class="form-group" style="margin-bottom: 12px;">
+            <label>Senha de 4 Dígitos do Agendamento</label>
+            <input type="password" id="remarcarSenha" maxlength="4" placeholder="••••" style="letter-spacing: 4px; font-weight: bold;">
+        </div>
+
+        <div class="form-group" style="margin-bottom: 12px;">
+            <label>Novo Médico</label>
+            <select id="remarcarMedico" onchange="carregarHorariosRemarcar()"></select>
+        </div>
+
+        <div class="grid-2" style="margin-bottom: 16px;">
+            <div class="form-group">
+                <label>Nova Data</label>
+                <div class="date-picker">
+                    <input type="text" id="remarcarDataDisplay" placeholder="dd/mm/yyyy" readonly onclick="abrirSeletorData('remarcarData')">
+                    <input type="date" id="remarcarData" lang="pt-BR" onchange="sincronizarData('remarcarData', 'remarcarDataDisplay'); carregarHorariosRemarcar()">
+                    <button type="button" class="date-picker-btn" aria-label="Abrir calendário" onclick="abrirSeletorData('remarcarData')">📅</button>
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Novo Horário Livre</label>
+                <select id="remarcarHora"></select>
+            </div>
+        </div>
+
+        <div style="display: flex; gap: 10px; justify-content: flex-end;">
+            <button class="modal-btn" style="background: #e2e8f0;" onclick="fecharModal('modalRemarcar')">Voltar</button>
+            <button class="modal-btn" style="background: var(--warning); color: white;" onclick="executarRemarcacao()">Confirmar Remarcação</button>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL 3: REDEFINIR SENHA ESQUECIDA -->
+<div class="modal-overlay" id="modalRecuperar">
+    <div class="modal-box" style="text-align: left;">
+        <h3 style="margin-bottom: 10px;">🔑 Recuperar / Redefinir Senha</h3>
+        <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px;" id="infoRecuperar"></p>
+        
+        <div class="form-group" style="margin-bottom: 18px;">
+            <label>Confirme a Data de Nascimento do Paciente</label>
+            <div class="date-picker">
+                <input type="text" id="recuperarNascimentoDisplay" placeholder="dd/mm/yyyy" readonly onclick="abrirSeletorData('recuperarNascimento')">
+                <input type="date" id="recuperarNascimento" lang="pt-BR" onchange="sincronizarData('recuperarNascimento', 'recuperarNascimentoDisplay')">
+                <button type="button" class="date-picker-btn" aria-label="Abrir calendário" onclick="abrirSeletorData('recuperarNascimento')">📅</button>
+            </div>
+        </div>
+
+        <div style="display: flex; gap: 10px; justify-content: flex-end;">
+            <button class="modal-btn" style="background: #e2e8f0;" onclick="fecharModal('modalRecuperar')">Cancelar</button>
+            <button class="modal-btn" style="background: var(--primary); color: white;" onclick="executarRecuperacao()">Gerar Nova Senha</button>
+        </div>
+    </div>
+</div>
+
+<script src="/cliente/cliente.js"></script>
+
+</body>
+</html>

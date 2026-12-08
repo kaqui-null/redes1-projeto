@@ -324,6 +324,34 @@ th {
     font-size: 0.95rem;
 }
 
+.date-picker {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.date-picker input[type="text"] {
+    flex: 1;
+    cursor: pointer;
+}
+
+.date-picker input[type="date"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.date-picker-btn {
+    min-width: 42px;
+    height: 42px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #f8fafc;
+    cursor: pointer;
+}
+
 @media (max-width: 640px) {
     .grid-2 {
         grid-template-columns: 1fr;

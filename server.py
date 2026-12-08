@@ -3,6 +3,8 @@ import threading
 import random
 import json
 import os
+from datetime import datetime
+from urllib.parse import urlparse, parse_qs
 
 HOST = '127.0.0.1'
 PORT = 8080
@@ -51,6 +53,67 @@ horarios_padrao = ["08:00", "09:00", "10:00", "11:00", "14:00", "15:00", "16:00"
 agenda = {}        # (id_medico, data) -> {hora: None ou dict}
 agendamentos = {}  # senha_4_digitos -> dict completo do agendamento
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+JSON_PATHS = (
+    os.path.join(BASE_DIR, "data", "agendamentos.json"),
+    os.path.join(BASE_DIR, "agendamentos.json"),
+)
+
+def normalizar_data(valor):
+    valor = str(valor or "").strip()
+    for formato, saida in (("%d/%m/%Y", "%d/%m/%Y"), ("%Y-%m-%d", "%d/%m/%Y")):
+        try:
+            return datetime.strptime(valor, formato).strftime(saida)
+        except ValueError:
+            pass
+    return valor
+
+def salvar_agendamentos():
+    registros = list(agendamentos.values())
+    for caminho in JSON_PATHS:
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        temporario = caminho + ".tmp"
+        with open(temporario, "w", encoding="utf-8") as f:
+            json.dump(registros, f, ensure_ascii=False, indent=2)
+        os.replace(temporario, caminho)
+
+def carregar_agendamentos():
+    for caminho in JSON_PATHS:
+        if not os.path.isfile(caminho):
+            continue
+        try:
+            with open(caminho, "r", encoding="utf-8") as f:
+                registros = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            continue
+
+        if not isinstance(registros, list):
+            continue
+
+        for registro in registros:
+            if not isinstance(registro, dict):
+                continue
+
+            if "nascimento" in registro:
+                registro["nascimento"] = normalizar_data(registro["nascimento"])
+            if "data" in registro:
+                registro["data"] = normalizar_data(registro["data"])
+
+            senha = str(registro.get("senha") or registro.get("pin") or "")
+            id_medico = registro.get("id_medico")
+            if not senha or not id_medico:
+                continue
+
+            agendamentos[senha] = registro
+            inicializar_data(id_medico, registro["data"])
+            agenda[(id_medico, registro["data"])][registro["hora"]] = registro
+
+        if agendamentos:
+            break
+
+    if agendamentos:
+        salvar_agendamentos()
+
 def inicializar_data(id_medico, data):
     if (id_medico, data) not in agenda:
         agenda[(id_medico, data)] = {h: None for h in horarios_padrao}
@@ -60,6 +123,8 @@ def gerar_senha_unica():
         senha = f"{random.randint(1000, 9999)}"
         if senha not in agendamentos:
             return senha
+
+carregar_agendamentos()
 
 def processar_comando(mensagem):
     partes = mensagem.strip().split("|")
@@ -81,7 +146,7 @@ def processar_comando(mensagem):
         elif comando == "LIST_SLOTS":
             if len(partes) != 3:
                 return "400|BAD_REQUEST|Uso: LIST_SLOTS|id_medico|data"
-            id_med, data = partes[1], partes[2]
+            id_med, data = partes[1], normalizar_data(partes[2])
             if id_med not in medicos:
                 return "404|NOT_FOUND|Medico nao encontrado"
             
@@ -96,7 +161,7 @@ def processar_comando(mensagem):
         elif comando == "BOOK":
             if len(partes) != 6:
                 return "400|BAD_REQUEST|Uso: BOOK|id_medico|data|hora|paciente|nascimento"
-            id_med, data, hora, paciente, nascimento = partes[1], partes[2], partes[3], partes[4], partes[5]
+            id_med, data, hora, paciente, nascimento = partes[1], normalizar_data(partes[2]), partes[3], partes[4], normalizar_data(partes[5])
             
             if id_med not in medicos:
                 return "404|NOT_FOUND|Medico nao encontrado"
@@ -123,6 +188,7 @@ def processar_comando(mensagem):
             }
             slots[hora] = registro
             agendamentos[senha] = registro
+            salvar_agendamentos()
             return f"200|CONFIRMED|{senha}"
 
         elif comando == "LIST_BOOKINGS":
@@ -145,12 +211,13 @@ def processar_comando(mensagem):
             
             reg = agendamentos.pop(senha)
             agenda[(reg["id_medico"], reg["data"])][reg["hora"]] = None
+            salvar_agendamentos()
             return f"200|CANCELED|Consulta de {reg['paciente']} ({reg['data']} as {reg['hora']}) cancelada!"
 
         elif comando == "RESCHEDULE":
             if len(partes) != 5:
                 return "400|BAD_REQUEST|Uso: RESCHEDULE|senha|novo_id_med|nova_data|nova_hora"
-            senha, novo_med, nova_data, nova_hora = partes[1].strip(), partes[2], partes[3], partes[4]
+            senha, novo_med, nova_data, nova_hora = partes[1].strip(), partes[2], normalizar_data(partes[3]), partes[4]
 
             if senha not in agendamentos:
                 return "401|INVALID_PIN|Senha de 4 digitos incorreta."
@@ -174,6 +241,7 @@ def processar_comando(mensagem):
             reg["data"] = nova_data
             reg["hora"] = nova_hora
             novos_slots[nova_hora] = reg
+            salvar_agendamentos()
 
             return f"200|RESCHEDULED|Consulta remarcada para {nova_data} as {nova_hora} com {reg['medico_nome']}!"
 
@@ -181,8 +249,8 @@ def processar_comando(mensagem):
             if len(partes) != 5:
                 return "400|BAD_REQUEST|Uso: RESET_PIN|nome|nascimento|data|hora"
             nome_inf = partes[1].strip().lower()
-            nasc_inf = partes[2].strip()
-            data_inf = partes[3].strip()
+            nasc_inf = normalizar_data(partes[2])
+            data_inf = normalizar_data(partes[3])
             hora_inf = partes[4].strip()
 
             senha_antiga = None
@@ -203,6 +271,7 @@ def processar_comando(mensagem):
             del agendamentos[senha_antiga]
             registro_encontrado["senha"] = nova_senha
             agendamentos[nova_senha] = registro_encontrado
+            salvar_agendamentos()
 
             return f"200|PIN_RESET|{nova_senha}"
 
@@ -213,53 +282,112 @@ class AgendamentoHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+    def send_json(self, resposta, status=None):
+        if status is None:
+            try:
+                status = int(resposta.split('|', 1)[0])
+            except (ValueError, IndexError):
+                status = 500
+        payload = json.dumps({"resposta": resposta}).encode('utf-8')
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def read_json(self):
+        length = int(self.headers.get('Content-Length', 0))
+        if not length:
+            return {}
+        try:
+            return json.loads(self.rfile.read(length).decode('utf-8'))
+        except json.JSONDecodeError:
+            return {}
+
+    def send_file(self, caminho, content_type):
+        if not os.path.isfile(caminho):
+            self.send_error(404)
+            return
+        with open(caminho, "rb") as f:
+            conteudo = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(conteudo)))
+        self.end_headers()
+        self.wfile.write(conteudo)
+
     def do_GET(self):
         base_dir = os.path.dirname(os.path.abspath(__file__))
+        parsed = urlparse(self.path)
+        path = parsed.path
 
-        if self.path in ("/", "/index.html", "/pages/index.html"):
-            caminho_html = os.path.join(base_dir, "pages", "index.html")
-            if os.path.exists(caminho_html):
-                self.send_response(200)
-                self.send_header("Content-type", "text/html; charset=utf-8")
-                self.end_headers()
-                with open(caminho_html, "rb") as f:
-                    self.wfile.write(f.read())
-            else:
-                self.send_error(404, "Arquivo pages/index.html nao encontrado.")
-
-        elif self.path == "/css/style.css":
-            caminho_css = os.path.join(base_dir, "css", "style.css")
-            if os.path.exists(caminho_css):
-                self.send_response(200)
-                self.send_header("Content-type", "text/css; charset=utf-8")
-                self.end_headers()
-                with open(caminho_css, "rb") as f:
-                    self.wfile.write(f.read())
-            else:
-                self.send_error(404, "Arquivo css/style.css nao encontrado.")
+        if path in ("/", "/index.html", "/cliente", "/cliente/index.html"):
+            self.send_file(os.path.join(base_dir, "cliente", "index.html"), "text/html; charset=utf-8")
+        elif path == "/cliente/cliente.js":
+            self.send_file(os.path.join(base_dir, "cliente", "cliente.js"), "application/javascript; charset=utf-8")
+        elif path == "/css/style.css":
+            self.send_file(os.path.join(base_dir, "css", "style.css"), "text/css; charset=utf-8")
+        elif path == "/api/specialties":
+            self.send_json(processar_comando("LIST_SPECIALTIES"))
+        elif path == "/api/doctors":
+            specialty = parse_qs(parsed.query).get("specialty", [""])[0]
+            self.send_json(processar_comando(f"LIST_DOCTORS|{specialty}"))
+        elif path == "/api/slots":
+            query = parse_qs(parsed.query)
+            doctor = query.get("doctor", [""])[0]
+            date = query.get("date", [""])[0]
+            self.send_json(processar_comando(f"LIST_SLOTS|{doctor}|{date}"))
+        elif path == "/api/bookings":
+            self.send_json(processar_comando("LIST_BOOKINGS"))
         else:
             self.send_error(404)
 
     def do_POST(self):
-        if self.path == "/api/protocolo":
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length).decode('utf-8')
-            try:
-                dados = json.loads(body)
-                comando = dados.get("comando", "")
-            except json.JSONDecodeError:
-                comando = body
+        parsed = urlparse(self.path)
+        dados = self.read_json()
 
-            print(f"[{self.client_address[0]}] REQ >> {comando}")
-            resposta = processar_comando(comando)
-            print(f"[{self.client_address[0]}] RES << {resposta}\n")
-
-            self.send_response(200)
-            self.send_header("Content-type", "application/json; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(json.dumps({"resposta": resposta}).encode('utf-8'))
+        if parsed.path == "/api/bookings":
+            comando = f"BOOK|{dados.get('doctorId','')}|{dados.get('date','')}|{dados.get('time','')}|{dados.get('patient','')}|{dados.get('birthDate','')}"
+        elif parsed.path == "/api/bookings/cancel":
+            comando = f"CANCEL|{dados.get('pin','')}"
+        elif parsed.path == "/api/bookings/reset-pin":
+            comando = f"RESET_PIN|{dados.get('patient','')}|{dados.get('birthDate','')}|{dados.get('date','')}|{dados.get('time','')}"
         else:
             self.send_error(404)
+            return
+
+        resposta = processar_comando(comando)
+        print(f"[{self.client_address[0]}] REQ >> {comando}")
+        print(f"[{self.client_address[0]}] RES << {resposta}\n")
+        self.send_json(resposta)
+
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        prefix = "/api/bookings/"
+        if not parsed.path.startswith(prefix):
+            self.send_error(404)
+            return
+
+        pin = parsed.path[len(prefix):]
+        resposta = processar_comando(f"CANCEL|{pin}")
+        print(f"[{self.client_address[0]}] REQ >> DELETE {parsed.path}")
+        print(f"[{self.client_address[0]}] RES << {resposta}\n")
+        self.send_json(resposta)
+
+    def do_PUT(self):
+        parsed = urlparse(self.path)
+        prefix = "/api/bookings/"
+        if not parsed.path.startswith(prefix):
+            self.send_error(404)
+            return
+
+        pin = parsed.path[len(prefix):]
+        dados = self.read_json()
+        comando = f"RESCHEDULE|{pin}|{dados.get('doctorId','')}|{dados.get('date','')}|{dados.get('time','')}"
+        resposta = processar_comando(comando)
+        print(f"[{self.client_address[0]}] REQ >> {comando}")
+        print(f"[{self.client_address[0]}] RES << {resposta}\n")
+        self.send_json(resposta)
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer((HOST, PORT), AgendamentoHandler)
