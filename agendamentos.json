@@ -1,0 +1,9 @@
+[
+  {
+    "id": 1,
+    "paciente": "Pedro Marques",
+    "medico": "Dr. Augusto",
+    "data_hora": "2026-12-10T09:00",
+    "status": "Confirmado"
+  }
+]
