@@ -1,4 +1,5 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import threading
 import random
 import json
@@ -58,6 +59,9 @@ JSON_PATHS = (
     os.path.join(BASE_DIR, "data", "agendamentos.json"),
     os.path.join(BASE_DIR, "agendamentos.json"),
 )
+
+def gerar_etag(texto: str) -> str:
+    return f'"{hashlib.md5(texto.encode("utf-8")).hexdigest()[:12]}"'
 
 def normalizar_data(valor):
     valor = str(valor or "").strip()
@@ -295,6 +299,32 @@ class AgendamentoHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def send_cached_json(self, resposta):
+        etag = gerar_etag(resposta) if isinstance(resposta, str) and resposta.startswith("200|") else None
+        if_none_match = self.headers.get("If-None-Match", "").strip()
+
+        if etag and if_none_match == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+
+        try:
+            status = int(resposta.split("|", 1)[0])
+        except (ValueError, IndexError):
+            status = 500
+
+        payload = json.dumps({"resposta": resposta}).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        if etag:
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def read_json(self):
         length = int(self.headers.get('Content-Length', 0))
         if not length:
@@ -328,10 +358,10 @@ class AgendamentoHandler(BaseHTTPRequestHandler):
         elif path == "/css/style.css":
             self.send_file(os.path.join(base_dir, "css", "style.css"), "text/css; charset=utf-8")
         elif path == "/api/specialties":
-            self.send_json(processar_comando("LIST_SPECIALTIES"))
+            self.send_cached_json(processar_comando("LIST_SPECIALTIES"))
         elif path == "/api/doctors":
             specialty = parse_qs(parsed.query).get("specialty", [""])[0]
-            self.send_json(processar_comando(f"LIST_DOCTORS|{specialty}"))
+            self.send_cached_json(processar_comando(f"LIST_DOCTORS|{specialty}"))
         elif path == "/api/slots":
             query = parse_qs(parsed.query)
             doctor = query.get("doctor", [""])[0]

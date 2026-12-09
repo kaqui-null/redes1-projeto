@@ -49,6 +49,8 @@ function fecharModal(id) {
     document.getElementById(id).classList.remove('open');
 }
 
+const cacheProtocolo = new Map();
+
 async function enviarComando(comando) {
     try {
         const partes = comando.split('|');
@@ -80,9 +82,32 @@ async function enviarComando(comando) {
             return null;
         }
 
+        const usaCache = acao === 'LIST_SPECIALTIES' || acao === 'LIST_DOCTORS';
+        const entradaCache = usaCache ? cacheProtocolo.get(url) : null;
+
+        if (entradaCache?.etag) {
+            options.headers = {
+                ...options.headers,
+                'If-None-Match': entradaCache.etag
+            };
+        }
+
         const response = await fetch(url, options);
+
+        if (response.status === 304 && entradaCache) {
+            console.log(`[CACHE 304] ${url}`);
+            return entradaCache.resposta;
+        }
+
         const data = await response.json();
-        return data.resposta || null;
+        const resposta = data.resposta || null;
+        const etag = response.headers.get('ETag');
+
+        if (usaCache && resposta && resposta.startsWith('200|') && etag) {
+            cacheProtocolo.set(url, { etag, resposta });
+        }
+
+        return resposta;
     } catch (err) {
         alert('Falha de comunicação com o servidor.');
         return null;
